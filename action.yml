@@ -1,0 +1,111 @@
+name: Leakgrade capture scan
+description: Send captures of your signed-in app from your end-to-end tests to Leakgrade, and fail the build on new findings.
+author: Leakgrade
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  token:
+    description: A Leakgrade API token (Account page, API tokens). Pass it from a secret.
+    required: true
+  app:
+    description: Your app's address, for example app.example.com.
+    required: true
+  captures:
+    description: One HAR file, or two (one per test account), separated by spaces.
+    required: true
+  names:
+    description: Names for the two accounts, separated by a comma, for example "Alice,Bob".
+    required: false
+    default: ""
+  fail-on:
+    description: Fail the step when the scan adds a finding of this kind. none, new, high, critical or cross-account.
+    required: false
+    default: none
+  wait:
+    description: Wait for the scan and show the result in the job summary.
+    required: false
+    default: "true"
+  delete:
+    description: Delete the capture files after the upload. They hold the test accounts' sessions.
+    required: false
+    default: "true"
+  timeout:
+    description: How long to wait for the scan, in seconds.
+    required: false
+    default: "600"
+
+outputs:
+  scan-id:
+    description: The scan's id.
+    value: ${{ steps.run.outputs.scan-id }}
+  report:
+    description: The link to the report.
+    value: ${{ steps.run.outputs.report }}
+  grade:
+    description: The scan's grade, A to F (with wait).
+    value: ${{ steps.run.outputs.grade }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download leakgrade
+      shell: bash
+      env:
+        # The release this copy of the action was published with. Changed
+        # only in a release pull request, with Cargo.toml's version.
+        LEAKGRADE_CLI_VERSION: "1.0.0"
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64) asset=leakgrade-linux-x64 ;;
+          Linux-ARM64) asset=leakgrade-linux-arm64 ;;
+          macOS-X64) asset=leakgrade-macos-x64 ;;
+          macOS-ARM64) asset=leakgrade-macos-arm64 ;;
+          *) echo "::error::leakgrade has no build for ${RUNNER_OS} ${RUNNER_ARCH}"; exit 2 ;;
+        esac
+        dir="${RUNNER_TEMP}/leakgrade-cli"
+        mkdir -p "$dir"
+        base="https://github.com/Leakgrade/leakgrade-cli/releases/download/v${LEAKGRADE_CLI_VERSION}"
+        curl -fsSL --proto '=https' -o "$dir/leakgrade" "$base/$asset"
+        curl -fsSL --proto '=https' -o "$dir/SHA256SUMS" "$base/SHA256SUMS"
+        want=$(awk -v a="$asset" '$2 == a { print $1 }' "$dir/SHA256SUMS")
+        got=$( (command -v sha256sum >/dev/null && sha256sum "$dir/leakgrade" || shasum -a 256 "$dir/leakgrade") | awk '{ print $1 }')
+        if [ -z "$want" ] || [ "$want" != "$got" ]; then
+          echo "::error::The leakgrade download does not match its checksum."; exit 2
+        fi
+        # Built by this repository's release workflow, not only unchanged. The
+        # repository is named in full, with its org, and not through a
+        # redirect: the org and the repository were renamed (from Keelscan),
+        # and the old names could be registered by someone else.
+        gh attestation verify "$dir/leakgrade" --repo Leakgrade/leakgrade-cli \
+          --signer-workflow Leakgrade/leakgrade-cli/.github/workflows/release.yml >/dev/null
+        chmod +x "$dir/leakgrade"
+        echo "$dir" >> "$GITHUB_PATH"
+
+    - name: Send the captures
+      id: run
+      shell: bash
+      env:
+        LEAKGRADE_TOKEN: ${{ inputs.token }}
+        INPUT_APP: ${{ inputs.app }}
+        INPUT_CAPTURES: ${{ inputs.captures }}
+        INPUT_NAMES: ${{ inputs.names }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_WAIT: ${{ inputs.wait }}
+        INPUT_DELETE: ${{ inputs.delete }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+      # Inputs reach the command as environment variables, never pasted into
+      # the script, so a value cannot become shell code.
+      run: |
+        set -euo pipefail
+        read -r -a files <<< "$INPUT_CAPTURES"
+        args=(upload "${files[@]}" --app "$INPUT_APP" --timeout "$INPUT_TIMEOUT")
+        [ -n "$INPUT_NAMES" ] && args+=(--names "$INPUT_NAMES")
+        [ "$INPUT_DELETE" = "true" ] && args+=(--delete)
+        if [ "$INPUT_WAIT" = "true" ]; then
+          args+=(--wait --fail-on "$INPUT_FAIL_ON")
+        fi
+        leakgrade "${args[@]}"

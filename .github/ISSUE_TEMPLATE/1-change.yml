@@ -1,0 +1,57 @@
+name: Change
+description: A feature, an improvement, or a change to docs.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: What should change. Never paste an API token or a capture file. This repository is public.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem this solves or the goal it serves.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Add the matching `area:` label (docs/contributing/labels.md).
+      multiple: true
+      options:
+        - cli
+        - action
+        - release
+        - docs
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in, and what is explicitly out. A change that needs more than a day is split into issues here.
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      description: Add the matching `size:` label.
+      options:
+        - S (under half a day)
+        - M (about a day)
+        - L (more than a day)
+  - type: input
+    id: blocked
+    attributes:
+      label: Blocked by
+      description: An issue number or an outside event this waits for. Leave empty if nothing. If filled, add the `blocked` label.
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Checkable conditions that make this finished.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true

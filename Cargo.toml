@@ -1,0 +1,26 @@
+[package]
+name = "leakgrade-cli"
+description = "Send captures of your signed-in app to Leakgrade from CI"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.89"
+license = "AGPL-3.0-only"
+repository = "https://github.com/Leakgrade/leakgrade-cli"
+publish = false
+
+[[bin]]
+name = "leakgrade"
+path = "src/main.rs"
+
+# HTTPS through rustls with the ring provider and the Mozilla roots compiled
+# in, so the binary needs no system TLS library.
+[dependencies]
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

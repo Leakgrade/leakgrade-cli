@@ -1,0 +1,6 @@
+# Every issue starts from a form.
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: mailto:support@leakgrade.com
+    about: Report security issues privately by email, not as a public issue.
