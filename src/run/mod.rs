@@ -4,7 +4,7 @@
 //! the run before the first request.
 
 pub mod args;
-mod engine;
+pub mod engine;
 mod logins;
 mod plan;
 mod report;

@@ -1,7 +1,8 @@
-//! Command-line arguments, parsed by hand: the tool has two commands.
+//! Command-line arguments, parsed by hand.
 
 use std::path::PathBuf;
 
+use crate::js::Js;
 use crate::run::Run;
 use crate::scope::{Request, Source};
 
@@ -48,6 +49,7 @@ pub enum Command {
     Upload(Upload),
     Scope(Request),
     Run(Box<Run>),
+    Js(Js),
     Help,
     Version,
 }
@@ -60,6 +62,7 @@ Usage:
   leakgrade scope hackerone|intigriti <program> [options]
   leakgrade run hackerone|intigriti <program> <capture>... [options]
   leakgrade run lab http://localhost:<port> <capture>... [options]
+  leakgrade js <capture>... [options]
 
 Options of upload:
   --app <host>          Your app's address, for example app.example.com
@@ -98,7 +101,14 @@ from your captures (HAR, Burp or Caido) to hosts in scope:
   --proxy-ca <file>     The certificate of that proxy
   --out <dir>           A new directory for the files of the run
 
-run needs the engine programs, on PATH or in the directory LEAKGRADE_ENGINE.
+Options of js, which lists what an app's JavaScript calls. It reads your
+captures (HAR, Burp or Caido) on this computer and sends nothing:
+  --host <host>         Read only scripts from this host, such as
+                        app.example.com or *.example.com. Can be repeated
+  --scope <file>        The same for the hosts in a file that scope wrote
+  --json                Print the result as JSON
+
+run and js need the engine programs, on PATH or in the directory LEAKGRADE_ENGINE.
 
 Exit codes: 0 done, 1 --fail-on matched, 2 error.
 ";
@@ -110,6 +120,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("version" | "-V" | "--version") => return Ok(Command::Version),
         Some("upload") => {}
         Some("scope") => return scope(it.as_slice()),
+        Some("js") => return crate::js::args::parse(it.as_slice()).map(Command::Js),
         Some("run") => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

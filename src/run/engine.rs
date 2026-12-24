@@ -1,6 +1,5 @@
-//! The two engine programs, run as separate processes. One plans and never
-//! opens a connection; the other sends, and checks every request against the
-//! scope file first.
+//! The engine programs, run as separate processes. Only the sender opens a
+//! connection, and it checks every request against the scope file first.
 
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -12,6 +11,7 @@ use super::Run;
 
 const PLANNER: &str = "keelscan";
 const SENDER: &str = "keelscan-active";
+const READER: &str = "keelscan-engine";
 /// Never passed on to the engine.
 const SECRETS: [&str; 4] = [
     "HACKERONE_USER",
@@ -57,6 +57,20 @@ impl Engine {
         let out = finished(PLANNER, command.stderr(Stdio::inherit()).output())?;
         serde_json::from_slice(&out.stdout)
             .map_err(|_| "The engine's test plan could not be read. Nothing was sent.".into())
+    }
+
+    /// What the scripts in the captures call, for scripts from `hosts`, or from
+    /// every host when there are none. Opens no connection.
+    pub fn scripts(&self, captures: &[PathBuf], hosts: &[String]) -> Result<Value, String> {
+        let mut command = self.command(READER);
+        command.arg("capture-js");
+        for host in hosts {
+            command.args(["--host", host]);
+        }
+        command.args(captures);
+        let out = finished(READER, command.stderr(Stdio::inherit()).output())?;
+        serde_json::from_slice(&out.stdout)
+            .map_err(|_| "The engine's answer could not be read.".into())
     }
 
     /// Which logins the captures hold: names and hosts, without a value. Opens no
