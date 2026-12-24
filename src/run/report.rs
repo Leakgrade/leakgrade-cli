@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use super::answers::{Answers, Holds};
 use super::plan::Test;
 
 pub fn tests(tests: &[Test]) -> String {
@@ -15,7 +16,7 @@ pub fn tests(tests: &[Test]) -> String {
 
 /// The tests by outcome. An answer is never called a vulnerability: only the
 /// researcher knows whether the data was private.
-pub fn results(tests: &[Test], evidence: &[u8]) -> Result<String, String> {
+pub fn results(tests: &[Test], held: &Answers, evidence: &[u8]) -> Result<String, String> {
     let har: Value = serde_json::from_slice(evidence)
         .map_err(|_| "The evidence file could not be read.".to_string())?;
     let answers: BTreeMap<&str, &Value> = har["log"]["entries"]
@@ -24,7 +25,8 @@ pub fn results(tests: &[Test], evidence: &[u8]) -> Result<String, String> {
         .flatten()
         .filter_map(|e| Some((e["_planItemId"].as_str()?, &e["response"])))
         .collect();
-    let (mut check, mut refused, mut ended) = (vec![], vec![], vec![]);
+    let (mut first, mut check, mut not_theirs) = (vec![], vec![], vec![]);
+    let (mut refused, mut ended) = (vec![], vec![]);
     let (mut other, mut unsent) = (vec![], vec![]);
     for test in tests {
         let Some(answer) = answers.get(test.id.as_str()) else {
@@ -34,7 +36,14 @@ pub fn results(tests: &[Test], evidence: &[u8]) -> Result<String, String> {
         let status = answer["status"].as_u64().unwrap_or(0);
         let line = format!("{status}  {}", test.line());
         match status {
-            200..=299 => check.push(line),
+            200..=299 => match held.of(&test.id) {
+                Holds::OwnerData(fields) => first.push(format!("{line}\n       fields: {fields}")),
+                Holds::SameObject => check.push(format!(
+                    "{line}\n       the object that was asked for, but it changed since the capture"
+                )),
+                Holds::Unknown => check.push(line),
+                Holds::NotTheirs => not_theirs.push(line),
+            },
             401 if test.signed_in() => ended.push(line),
             401 | 403 | 404 => refused.push(line),
             _ => other.push(line),
@@ -47,8 +56,16 @@ pub fn results(tests: &[Test], evidence: &[u8]) -> Result<String, String> {
     );
     for (title, lines) in [
         (
+            "TO CHECK FIRST. The answer holds data that your captures show only to the owner. Is it private?",
+            first,
+        ),
+        (
             "TO CHECK. The app answered. Is this data that the sender should not see?",
             check,
+        ),
+        (
+            "Answered without the data that the owner got, such as an error or an empty list. Data that changed can look like this:",
+            not_theirs,
         ),
         ("Refused by the app:", refused),
         (

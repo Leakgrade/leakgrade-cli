@@ -3,6 +3,7 @@
 //! The scope is read again for every run. Anything that cannot be read stops
 //! the run before the first request.
 
+mod answers;
 pub mod args;
 pub mod engine;
 mod logins;
@@ -115,7 +116,16 @@ fn go(run: &Run, engine: &Engine, current: &Current) -> Result<String, String> {
 
     let evidence = std::fs::read(file("evidence.har"))
         .map_err(|e| format!("{}: {e}", file("evidence.har").display()))?;
-    text.push_str(&report::results(&chosen.tests, &evidence)?);
+    // The requests are sent: a comparison that fails must not hide the answers.
+    let compared = engine.answers(run, &current.hosts);
+    let answers = compared.as_ref().and_then(answers::Answers::read);
+    if answers.is_none() {
+        text.push_str(
+            "The engine could not compare the answers with your captures, so read every answer.\n",
+        );
+    }
+    let answers = answers.unwrap_or_default();
+    text.push_str(&report::results(&chosen.tests, &answers, &evidence)?);
     text.push_str(&chosen.left_out());
     text.push_str(&format!(
         "\nFiles of this run: {}. evidence.har holds what was sent and answered, logins included: do not share it.\n",

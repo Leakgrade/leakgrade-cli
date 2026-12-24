@@ -103,7 +103,8 @@ leakgrade run intigriti example-program capture.har --automated 2 --dry-run
 - A test on another account's object needs a capture in which that account creates the object. When the capture only shows the account changing it, the run holds the test back and names the object, because following a stranger looks the same. If it belongs to your own test account, add `--mine order/42`. Only reading an object gives no test.
 - A login goes only to the host it was captured on, and `leakgrade` never shows it. Capture shortly before a run: a session that has ended cannot test anything.
 - `--no-logins` sends only the tests without a login. To give a login yourself, use `--credentials logins.json`, with `{"<identity>": {"Cookie": "..."}}`.
-- An answer under "TO CHECK" is not a vulnerability yet. The data may be public. You decide.
+- The answers are compared with your captures, on your computer. "TO CHECK FIRST" holds data that only the owner was shown, with the names of the fields. "TO CHECK" could not be decided. An answer without the owner's data, such as an error or an empty list, is listed apart.
+- None of these is a verdict. The data may be public, and data that changed since the capture can look like something else. You decide.
 - The files of a run, with a log of every request, go to a new directory that only you can open. `evidence.har` holds the logins that were sent.
 
 Try it first on an app on your own computer: `leakgrade run lab http://localhost:3000 capture.har`.

@@ -201,10 +201,63 @@ fn a_401_for_a_signed_in_test_is_not_a_refusal() {
         .tests;
     let answer = |id: &str| json!({ "_planItemId": id, "response": { "status": 401 } });
     let har = json!({ "log": { "entries": [answer("T-1"), answer("T-2")] } });
-    let text = report::results(&tests, har.to_string().as_bytes()).unwrap();
+    let text = report::results(&tests, &Default::default(), har.to_string().as_bytes()).unwrap();
     let (refused, ended) = text.split_once("Not tested:").unwrap();
     assert!(refused.contains("without a login") && !refused.contains("alice"));
     assert!(ended.contains("as alice"), "{text}");
+}
+
+#[test]
+fn the_answers_with_the_owners_data_come_first() {
+    let har = |ids: &[&str]| {
+        let entry = |id: &&str| json!({ "_planItemId": id, "response": { "status": 200 } });
+        json!({ "log": { "entries": ids.iter().map(entry).collect::<Vec<_>>() } }).to_string()
+    };
+    let ids = ["T-1", "T-2", "T-3", "T-4"];
+    let items = ids.map(|id| item(id, "cross-identity", "anonymous", "GET"));
+    let plan = json!({ "items": items });
+    let chosen = plan::choose(&plan, &Logins::default(), &BTreeSet::new(), 0).unwrap();
+    let answers = answers::Answers::read(&json!({ "items": [
+        { "id": "T-1", "result": "empty", "fields": [] },
+        { "id": "T-2", "result": "owner_data", "fields": ["email", "a\u{1b}[2J"] },
+        { "id": "T-3", "result": "same_object", "fields": [] },
+        { "id": "T-4", "result": "a later word", "fields": [] },
+    ]}))
+    .unwrap();
+    let text = report::results(&chosen.tests, &answers, har(&ids).as_bytes()).unwrap();
+    let (first, rest) = text.split_once("TO CHECK. ").unwrap();
+    let (check, other) = rest.split_once("Answered without").unwrap();
+    let count = |part: &str| part.matches("  200  GET").count();
+    assert_eq!(
+        (count(first), count(check), count(other)),
+        (1, 2, 1),
+        "{text}"
+    );
+    assert!(first.contains("TO CHECK FIRST") && first.contains("fields: email"));
+    assert!(check.contains("it changed since") && !text.contains('\u{1b}'));
+}
+
+#[test]
+fn a_run_shows_its_answers_when_they_cannot_be_compared() {
+    let dir = Dir::new("compare", plan());
+    let mut run = dir.run();
+    let text = go(&run, &engine(), &current()).unwrap();
+    assert!(
+        text.contains("read every answer") && text.contains("TO CHECK. "),
+        "{text}"
+    );
+    let asked = std::fs::read_to_string(dir.0.join("capture.compared")).unwrap();
+    assert!(asked.contains("--scope app.example.com --scope *.example.net -- "));
+
+    let doc = json!({ "items": [{ "id": "T-1", "result": "other_data", "fields": [] }] });
+    std::fs::write(dir.0.join("capture.answers"), doc.to_string()).unwrap();
+    run.out = dir.0.join("out2");
+    let text = go(&run, &engine(), &current()).unwrap();
+    assert!(
+        !text.contains("read every answer") && !text.contains("TO CHECK"),
+        "{text}"
+    );
+    assert!(text.contains("Answered without the data that the owner got"));
 }
 
 #[test]

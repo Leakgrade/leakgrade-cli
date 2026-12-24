@@ -59,6 +59,22 @@ impl Engine {
             .map_err(|_| "The engine's test plan could not be read. Nothing was sent.".into())
     }
 
+    /// Which answers of the run hold what the captures show only to the owner.
+    /// None when the engine cannot tell. Opens no connection.
+    pub fn answers(&self, run: &Run, hosts: &[String]) -> Option<Value> {
+        let mut command = self.command(PLANNER);
+        command.args(["answers", "--silent"]);
+        for (option, file) in [("--plan", "plan.json"), ("--evidence", "evidence.har")] {
+            command.arg(option).arg(run.out.join(file));
+        }
+        for host in hosts {
+            command.args(["--scope", host]);
+        }
+        command.arg("--").args(&run.captures);
+        let out = command.stderr(Stdio::null()).output().ok()?;
+        serde_json::from_slice(&out.stdout).ok()
+    }
+
     /// What the scripts in the captures call, for scripts from `hosts`, or from
     /// every host when there are none. Opens no connection.
     pub fn scripts(&self, captures: &[PathBuf], hosts: &[String]) -> Result<Value, String> {
