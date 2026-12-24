@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for the planner in tests: the "capture" is the plan it answers.
+for last; do :; done
+cat "$last"
+echo "$*" >"$last.args"

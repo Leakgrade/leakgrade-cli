@@ -69,9 +69,34 @@ leakgrade scope intigriti example-program --out scope.json
 
 The program's own rules come first. Read them before you test.
 
+## Test inside a program's scope
+
+`leakgrade run` finds out what an account, or nobody at all, may read. It takes your own captures of the app (HAR, Burp XML or Caido JSON), works out which reads were never tried by someone who should not see the data, and tries them.
+
+```sh
+export INTIGRITI_TOKEN=...
+leakgrade run intigriti example-program capture.har --automated 2 --dry-run
+```
+
+`--dry-run` shows the tests and sends nothing. Leave it out to send them.
+
+- The program's scope is read again for every run. When it cannot be read, or the program is closed, nothing is sent. The options and checks of `scope` apply, and `--automated` is required.
+- Only `GET` and `HEAD` requests, only to hosts in scope, only over HTTPS. There is no option for anything that changes data. A `GET` can still have an effect in some apps, so look at the dry run first.
+- When the program requires a header or a User-Agent, the run stops until you give it with `--header "Name: value"` or `--user-agent`. HackerOne has these only in the text of the policy, so read it.
+- `--proxy 127.0.0.1:8080 --proxy-ca <file>` sends everything through your own proxy, such as Burp or Caido.
+- Tests as a signed-in account need its login: `--credentials logins.json`, with `{"<identity>": {"Cookie": "..."}}`. The dry run names the identities. Use your own test accounts only.
+- An answer under "TO CHECK" is not a vulnerability yet. The data may be public. You decide.
+- The files of a run, with a log of every request, go to a new directory that only you can open. `evidence.har` holds the logins that were sent.
+
+Try it first on an app on your own computer: `leakgrade run lab http://localhost:3000 capture.har`.
+
+The tests are planned and sent by two engine programs, `keelscan` and `keelscan-active`, which are not published yet. `leakgrade` looks for them in the directory `LEAKGRADE_ENGINE`, or on `PATH`.
+
 ## What is sent
 
 By `upload`: only the capture files you name, to `https://leakgrade.com/api/v1/captures`, with your token. Leakgrade keeps them in memory while it scans them and then deletes them; the report keeps the findings with secret values masked. A HAR holds your test accounts' sessions: use test accounts only, and do not keep captures as build artifacts.
+
+By `run`: the tests, to the hosts in scope. Your platform token goes to that platform only. Nothing is sent to Leakgrade.
 
 ## License
 
