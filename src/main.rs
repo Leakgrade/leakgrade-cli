@@ -2,10 +2,7 @@
 
 mod api;
 mod args;
-mod js;
 mod result;
-mod run;
-mod scope;
 
 use std::fs;
 use std::io::Write;
@@ -36,24 +33,8 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Ok(Command::Scope(request)) => shown(scope::run(&request, |k| std::env::var(k).ok())),
-        Ok(Command::Js(js)) => shown(js::run(&js, |k| std::env::var(k).ok())),
-        Ok(Command::Run(request)) => shown(run::run(&request, |k| std::env::var(k).ok())),
         Err(msg) => {
             eprintln!("leakgrade: {msg}\n\n{}", args::USAGE);
-            ExitCode::from(2)
-        }
-    }
-}
-
-fn shown(result: Result<String, String>) -> ExitCode {
-    match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(msg) => {
-            eprintln!("leakgrade: {msg}");
             ExitCode::from(2)
         }
     }

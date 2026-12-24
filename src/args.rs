@@ -1,10 +1,6 @@
-//! Command-line arguments, parsed by hand.
+//! Command-line arguments, parsed by hand: the tool has one command.
 
 use std::path::PathBuf;
-
-use crate::js::Js;
-use crate::run::Run;
-use crate::scope::{Request, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailOn {
@@ -47,9 +43,6 @@ pub struct Upload {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Upload(Upload),
-    Scope(Request),
-    Run(Box<Run>),
-    Js(Js),
     Help,
     Version,
 }
@@ -59,12 +52,8 @@ Send captures of your signed-in app to Leakgrade.
 
 Usage:
   leakgrade upload <capture.har> [<second-account.har>] --app <host> [options]
-  leakgrade scope hackerone|intigriti <program> [options]
-  leakgrade run hackerone|intigriti <program> <capture>... [options]
-  leakgrade run lab http://localhost:<port> <capture>... [options]
-  leakgrade js <capture>... [options]
 
-Options of upload:
+Options:
   --app <host>          Your app's address, for example app.example.com
   --names <A>,<B>       Names for the two accounts, shown in the report
   --wait                Wait for the scan and print the result
@@ -77,41 +66,6 @@ Options of upload:
 The API token is read from LEAKGRADE_TOKEN, never from an argument.
 Make one on your Leakgrade account page.
 
-Options of scope, which writes a bug bounty program's scope to a file:
-  --out <file>          The file to write (default scope.json); it is replaced
-  --automated <rate>    Allow automated testing, at most this many requests a
-                        second. Only when the program's rules allow it
-  --deny <entry>        Deny a host, host/path or /path as well. Can be repeated
-  --exclusions-read     With --automated: you read the exclusions that do not
-                        fit in the file and denied what they mean
-
-It reads HACKERONE_USER and HACKERONE_TOKEN, or INTIGRITI_TOKEN. They are sent
-to that platform only, and nothing is sent to Leakgrade.
-
-Options of run, which reads the scope again and then sends read-only tests made
-from your captures (HAR, Burp or Caido) to hosts in scope:
-  --automated <rate>    As for scope; required for a program
-  --deny, --exclusions-read   As for scope
-  --dry-run             Show the tests and send nothing
-  --header <line>       Send \"Name: value\" with every request. Can be repeated
-  --user-agent <value>  The User-Agent of every request
-  --mine <object>       This object, such as order/42, belongs to your own test
-                        account. Asked when the capture does not show it
-  --no-logins           Do not use the logins that are in the captures
-  --credentials <file>  Logins, as {\"<identity>\": {\"Cookie\": \"...\"}}
-  --proxy <addr>        Your own proxy, such as Burp on 127.0.0.1:8080
-  --proxy-ca <file>     The certificate of that proxy
-  --out <dir>           A new directory for the files of the run
-
-Options of js, which lists what an app's JavaScript calls. It reads your
-captures (HAR, Burp or Caido) on this computer and sends nothing:
-  --host <host>         Read only scripts from this host, such as
-                        app.example.com or *.example.com. Can be repeated
-  --scope <file>        The same for the hosts in a file that scope wrote
-  --json                Print the result as JSON
-
-run and js need the engine programs, on PATH or in the directory LEAKGRADE_ENGINE.
-
 Exit codes: 0 done, 1 --fail-on matched, 2 error.
 ";
 
@@ -121,15 +75,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         None | Some("help" | "-h" | "--help") => return Ok(Command::Help),
         Some("version" | "-V" | "--version") => return Ok(Command::Version),
         Some("upload") => {}
-        Some("scope") => return scope(it.as_slice()),
-        Some("js") => return crate::js::args::parse(it.as_slice()).map(Command::Js),
-        Some("run") => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            let run = crate::run::args::parse(it.as_slice(), now)?;
-            return Ok(Command::Run(Box::new(run)));
-        }
         Some(other) => return Err(format!("Unknown command: {other}")),
     }
     let mut up = Upload {
@@ -192,69 +137,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     Ok(Command::Upload(up))
 }
 
-fn scope(args: &[String]) -> Result<Command, String> {
-    let mut words = Vec::new();
-    let mut out = PathBuf::from("scope.json");
-    let mut given = None;
-    let mut denied = Vec::new();
-    let mut exclusions_read = false;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        match arg.as_str() {
-            "--out" => out = it.next().ok_or("--out needs a value")?.into(),
-            "--deny" => {
-                denied.push(deny(it.next().ok_or("--deny needs a value")?)?);
-            }
-            "--exclusions-read" => exclusions_read = true,
-            "--automated" => {
-                given = Some(rate(it.next().map_or("", String::as_str))?);
-            }
-            flag if flag.starts_with("--") => return Err(format!("Unknown option: {flag}")),
-            word => words.push(word),
-        }
-    }
-    let [platform, handle] = words[..] else {
-        return Err("Give a platform and a program: scope hackerone <program>".into());
-    };
-    let (source, handle) = program(platform, handle)?;
-    Ok(Command::Scope(Request {
-        source,
-        handle,
-        out,
-        rate: given,
-        deny: denied,
-        exclusions_read,
-    }))
-}
-
-/// A platform and the handle of a program on it.
-pub fn program(platform: &str, handle: &str) -> Result<(Source, String), String> {
-    let source = match platform {
-        "hackerone" => Source::HackerOne,
-        "intigriti" => Source::Intigriti,
-        _ => return Err("The platform is hackerone or intigriti.".into()),
-    };
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
-    if handle.is_empty() || handle.len() > 100 || !handle.bytes().all(plain) {
-        return Err("The program is its handle: the last part of its address.".into());
-    }
-    Ok((source, handle.to_string()))
-}
-
-/// The value of `--automated`.
-pub fn rate(value: &str) -> Result<u32, String> {
-    value
-        .parse()
-        .ok()
-        .filter(|n| (1..=50).contains(n))
-        .ok_or_else(|| "--automated is a number of requests a second from 1 to 50".into())
-}
-
-/// The value of `--deny`.
-pub fn deny(entry: &str) -> Result<String, String> {
-    crate::scope::denied(entry).map_err(|why| format!("--deny {entry}: {why}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,39 +168,6 @@ mod tests {
         assert!(p("upload a.har --app x --token abc").is_err());
         assert!(p("upload a.har --app x --wait --fail-on sometimes").is_err());
         assert!(p("frobnicate").is_err());
-    }
-
-    #[test]
-    fn scope_of_a_program() {
-        let Command::Scope(r) = p("scope intigriti acme --out a.json --automated 3").unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!((r.source, r.handle.as_str()), (Source::Intigriti, "acme"));
-        assert_eq!((r.out, r.rate), (PathBuf::from("a.json"), Some(3)));
-        let Command::Scope(r) = p("scope intigriti acme --deny /x/ --deny b.test/y").unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(r.deny, ["/x/", "b.test/y"]);
-        assert!(!r.exclusions_read);
-        let Command::Scope(r) = p("scope hackerone acme").unwrap() else {
-            panic!()
-        };
-        assert_eq!((r.out, r.rate), (PathBuf::from("scope.json"), None));
-        for bad in [
-            "scope",
-            "scope hackerone",
-            "scope bugcrowd acme",
-            "scope hackerone acme/../me",
-            "scope hackerone acme --automated 0",
-            "scope hackerone acme --automated",
-            "scope hackerone acme --token x",
-            "scope hackerone acme --deny",
-            "scope hackerone acme --deny /",
-        ] {
-            assert!(p(bad).is_err(), "{bad}");
-        }
     }
 
     #[test]

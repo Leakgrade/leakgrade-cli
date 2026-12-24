@@ -1,5 +1,4 @@
-//! The two Leakgrade API calls: upload a capture, read the scan. Also the HTTP
-//! client every command uses.
+//! The two Leakgrade API calls: upload a capture, read the scan.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,28 +38,22 @@ pub fn base_url(env: Option<String>) -> Result<String, String> {
     }
 }
 
-/// An HTTP client for `base`: HTTPS only unless `base` is this machine, and no
-/// redirect is followed, so a token only goes where it was meant to.
-pub fn agent(base: &str, timeout: Duration) -> ureq::Agent {
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::Rustls)
-        .root_certs(RootCerts::WebPki)
-        .unversioned_rustls_crypto_provider(crypto())
-        .build();
-    ureq::Agent::config_builder()
-        .tls_config(tls)
-        .https_only(base.starts_with("https://"))
-        .max_redirects(0)
-        .timeout_global(Some(timeout))
-        .user_agent(USER_AGENT)
-        .http_status_as_error(false)
-        .build()
-        .into()
-}
-
 impl Api {
     pub fn new(base: String, token: String) -> Api {
-        let agent = agent(&base, Duration::from_secs(300));
+        let tls = TlsConfig::builder()
+            .provider(TlsProvider::Rustls)
+            .root_certs(RootCerts::WebPki)
+            .unversioned_rustls_crypto_provider(crypto())
+            .build();
+        let agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .https_only(base.starts_with("https://"))
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(300)))
+            .user_agent(USER_AGENT)
+            .http_status_as_error(false)
+            .build()
+            .into();
         Api { agent, base, token }
     }
 

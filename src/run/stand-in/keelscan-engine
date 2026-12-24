@@ -1,5 +1,0 @@
-#!/bin/sh
-# Stands in for the reader of scripts in tests: the "capture" is the answer.
-for last; do :; done
-cat "$last"
-echo "$*" >"$last.args"
