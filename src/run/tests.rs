@@ -40,6 +40,7 @@ impl Dir {
             user_agent: None,
             credentials: None,
             no_logins: false,
+            mine: BTreeSet::new(),
             proxy: None,
             proxy_ca: None,
             out: self.0.join("out"),
@@ -64,6 +65,7 @@ fn item(id: &str, kind: &str, who: &str, method: &str) -> Value {
         "id": id, "kind": kind, "identity": who,
         "route": { "host": "app.example.com", "method": method, "template": "/orders/{id}" },
         "object": { "type": "order", "id": "42" },
+        "owner_shown_by": "create",
         "risk": if method == "GET" { "read" } else { "write" },
     })
 }
@@ -194,13 +196,54 @@ fn a_401_for_a_signed_in_test_is_not_a_refusal() {
             "identity": "alice", "hosts": ["app.example.com"], "captures": ["a.har"],
         }]}))
         .unwrap();
-    let tests = plan::choose(&plan, &logins, run.now).unwrap().tests;
+    let tests = plan::choose(&plan, &logins, &run.mine, run.now)
+        .unwrap()
+        .tests;
     let answer = |id: &str| json!({ "_planItemId": id, "response": { "status": 401 } });
     let har = json!({ "log": { "entries": [answer("T-1"), answer("T-2")] } });
     let text = report::results(&tests, har.to_string().as_bytes()).unwrap();
     let (refused, ended) = text.split_once("Not tested:").unwrap();
     assert!(refused.contains("without a login") && !refused.contains("alice"));
     assert!(ended.contains("as alice"), "{text}");
+}
+
+#[test]
+fn an_object_that_may_be_a_strangers_needs_a_word() {
+    let mut followed = item("T-2", "cross-identity", "anonymous", "GET");
+    followed["owner_shown_by"] = json!("write");
+    followed["object"] = json!({ "type": "user", "id": "77" });
+    let mut old_engine = item("T-3", "cross-identity", "anonymous", "GET");
+    old_engine.as_object_mut().unwrap().remove("owner_shown_by");
+    let own = item("T-1", "cross-identity", "anonymous", "GET");
+    let dir = Dir::new("mine", json!([own, followed, old_engine]));
+
+    let mut run = dir.run();
+    let text = go(&run, &engine(), &current()).unwrap();
+    assert!(text.contains("Sent 1 of 1 test."), "{text}");
+    assert!(text.contains("  2 use an object that may be a stranger's"));
+    assert!(text.contains("yours: --mine order/42 --mine user/77\n"));
+    let plan = std::fs::read_to_string(dir.0.join("out/plan.json")).unwrap();
+    assert!(!plan.contains("T-2") && !plan.contains("T-3"));
+    assert!(!dir.sent().unwrap().contains("--owned"));
+
+    run.out = dir.0.join("out2");
+    run.mine.insert("user/77".into());
+    let text = go(&run, &engine(), &current()).unwrap();
+    assert!(text.contains("Sent 2 of 2 tests."), "{text}");
+    let sent = std::fs::read_to_string(run.out.join("args")).unwrap();
+    assert!(
+        sent.contains("--owned\nT-2\n") && !sent.contains("T-1"),
+        "{sent}"
+    );
+
+    run.out = dir.0.join("out3");
+    run.mine.insert("user/78".into());
+    let err = go(&run, &engine(), &current()).unwrap_err();
+    assert!(
+        err.contains("--mine user/78") && !err.contains("77"),
+        "{err}"
+    );
+    assert!(!run.out.exists());
 }
 
 #[test]
