@@ -13,6 +13,7 @@ mod tests;
 
 use std::path::PathBuf;
 
+pub use file::write as write_private;
 pub use hosts::denied;
 use platform::Platform;
 
@@ -38,6 +39,9 @@ pub struct Program {
     pub page: String,
     pub assets: Vec<Asset>,
     pub rules: Vec<String>,
+    /// The User-Agent and the header the program requires.
+    pub user_agent: Option<String>,
+    pub header: Option<String>,
     /// The most requests a second the program allows a tool. 0: none.
     pub max_rate: Option<u64>,
 }
@@ -62,16 +66,68 @@ pub struct Request {
     pub exclusions_read: bool,
 }
 
+/// A scope as it is now, for one run.
+#[derive(Debug)]
+pub struct Current {
+    pub name: String,
+    pub hosts: Vec<String>,
+    /// The text of the scope file.
+    pub file: String,
+    pub user_agent: Option<String>,
+    pub header: Option<String>,
+}
+
+impl Current {
+    fn new(program: Program, scope: &file::Scope, rate: Option<u32>) -> Current {
+        Current {
+            file: file::text(&program, scope, rate),
+            hosts: scope.allow.iter().cloned().collect(),
+            name: program.name,
+            user_agent: program.user_agent,
+            header: program.header,
+        }
+    }
+}
+
+/// Reads the program again, with the same checks as when a file is written.
+pub fn current(request: &Request, env: impl Fn(&str) -> Option<String>) -> Result<Current, String> {
+    let (program, scope) = read(request, &platform(request, env)?)?;
+    Ok(Current::new(program, &scope, request.rate))
+}
+
+/// The scope of an app on this computer.
+pub fn lab(host: &str, rate: u32, deny: &[String]) -> Current {
+    let scope = file::Scope {
+        allow: [host.to_string()].into(),
+        deny: deny.iter().cloned().collect(),
+        ..file::Scope::default()
+    };
+    let program = Program {
+        name: "lab".into(),
+        page: String::new(),
+        assets: Vec::new(),
+        rules: Vec::new(),
+        user_agent: None,
+        header: None,
+        max_rate: None,
+    };
+    Current::new(program, &scope, Some(rate))
+}
+
 /// Reads the program, writes the file and returns what to print. `env` looks
 /// up an environment variable.
 pub fn run(request: &Request, env: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    save(request, &platform(request, env)?)
+}
+
+fn platform(request: &Request, env: impl Fn(&str) -> Option<String>) -> Result<Platform, String> {
     let token = |name: &str| {
         env(name)
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
             .ok_or_else(|| format!("Set {name}. It is sent to the platform only."))
     };
-    let platform = match request.source {
+    Ok(match request.source {
         Source::HackerOne => {
             let pair = format!("{}:{}", token("HACKERONE_USER")?, token("HACKERONE_TOKEN")?);
             let basic = format!("Basic {}", base64(pair.as_bytes()));
@@ -81,11 +137,10 @@ pub fn run(request: &Request, env: impl Fn(&str) -> Option<String>) -> Result<St
             let bearer = format!("Bearer {}", token("INTIGRITI_TOKEN")?);
             Platform::new("Intigriti", intigriti::BASE, bearer)
         }
-    };
-    save(request, &platform)
+    })
 }
 
-fn save(request: &Request, platform: &Platform) -> Result<String, String> {
+fn read(request: &Request, platform: &Platform) -> Result<(Program, file::Scope), String> {
     let program = match request.source {
         Source::HackerOne => hackerone::read(platform, &request.handle)?,
         Source::Intigriti => intigriti::read(platform, &request.handle)?,
@@ -94,6 +149,11 @@ fn save(request: &Request, platform: &Platform) -> Result<String, String> {
     if let Some(rate) = request.rate {
         check_automated(&program, &scope, rate, request.exclusions_read)?;
     }
+    Ok((program, scope))
+}
+
+fn save(request: &Request, platform: &Platform) -> Result<String, String> {
+    let (program, scope) = read(request, platform)?;
     file::write(&request.out, &file::text(&program, &scope, request.rate))
         .map_err(|e| format!("{}: {e}", request.out.display()))?;
     Ok(summary(request, &program, &scope))
@@ -155,7 +215,7 @@ fn lines(entries: &[String]) -> String {
         .collect()
 }
 
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.chars()
         .map(|c| {
             let turns = matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');

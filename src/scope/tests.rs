@@ -17,6 +17,8 @@ impl Program {
             page: "https://hackerone.com/acme".into(),
             assets,
             rules: vec![],
+            user_agent: None,
+            header: None,
             max_rate: None,
         }
     }

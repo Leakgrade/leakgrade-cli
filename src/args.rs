@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::run::Run;
 use crate::scope::{Request, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub struct Upload {
 pub enum Command {
     Upload(Upload),
     Scope(Request),
+    Run(Box<Run>),
     Help,
     Version,
 }
@@ -56,6 +58,8 @@ Send captures of your signed-in app to Leakgrade.
 Usage:
   leakgrade upload <capture.har> [<second-account.har>] --app <host> [options]
   leakgrade scope hackerone|intigriti <program> [options]
+  leakgrade run hackerone|intigriti <program> <capture>... [options]
+  leakgrade run lab http://localhost:<port> <capture>... [options]
 
 Options of upload:
   --app <host>          Your app's address, for example app.example.com
@@ -81,6 +85,20 @@ Options of scope, which writes a bug bounty program's scope to a file:
 It reads HACKERONE_USER and HACKERONE_TOKEN, or INTIGRITI_TOKEN. They are sent
 to that platform only, and nothing is sent to Leakgrade.
 
+Options of run, which reads the scope again and then sends read-only tests made
+from your captures (HAR, Burp or Caido) to hosts in scope:
+  --automated <rate>    As for scope; required for a program
+  --deny, --exclusions-read   As for scope
+  --dry-run             Show the tests and send nothing
+  --header <line>       Send \"Name: value\" with every request. Can be repeated
+  --user-agent <value>  The User-Agent of every request
+  --credentials <file>  Logins, as {\"<identity>\": {\"Cookie\": \"...\"}}
+  --proxy <addr>        Your own proxy, such as Burp on 127.0.0.1:8080
+  --proxy-ca <file>     The certificate of that proxy
+  --out <dir>           A new directory for the files of the run
+
+run needs the engine programs, on PATH or in the directory LEAKGRADE_ENGINE.
+
 Exit codes: 0 done, 1 --fail-on matched, 2 error.
 ";
 
@@ -91,6 +109,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         Some("version" | "-V" | "--version") => return Ok(Command::Version),
         Some("upload") => {}
         Some("scope") => return scope(it.as_slice()),
+        Some("run") => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let run = crate::run::args::parse(it.as_slice(), now)?;
+            return Ok(Command::Run(Box::new(run)));
+        }
         Some(other) => return Err(format!("Unknown command: {other}")),
     }
     let mut up = Upload {
@@ -156,27 +181,19 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 fn scope(args: &[String]) -> Result<Command, String> {
     let mut words = Vec::new();
     let mut out = PathBuf::from("scope.json");
-    let mut rate = None;
-    let mut deny = Vec::new();
+    let mut given = None;
+    let mut denied = Vec::new();
     let mut exclusions_read = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--out" => out = it.next().ok_or("--out needs a value")?.into(),
             "--deny" => {
-                let entry = it.next().ok_or("--deny needs a value")?;
-                deny.push(
-                    crate::scope::denied(entry).map_err(|why| format!("--deny {entry}: {why}"))?,
-                );
+                denied.push(deny(it.next().ok_or("--deny needs a value")?)?);
             }
             "--exclusions-read" => exclusions_read = true,
             "--automated" => {
-                let given = it.next().and_then(|v| v.parse().ok());
-                rate = Some(
-                    given
-                        .filter(|n| (1..=50).contains(n))
-                        .ok_or("--automated is a number of requests a second from 1 to 50")?,
-                );
+                given = Some(rate(it.next().map_or("", String::as_str))?);
             }
             flag if flag.starts_with("--") => return Err(format!("Unknown option: {flag}")),
             word => words.push(word),
@@ -185,6 +202,19 @@ fn scope(args: &[String]) -> Result<Command, String> {
     let [platform, handle] = words[..] else {
         return Err("Give a platform and a program: scope hackerone <program>".into());
     };
+    let (source, handle) = program(platform, handle)?;
+    Ok(Command::Scope(Request {
+        source,
+        handle,
+        out,
+        rate: given,
+        deny: denied,
+        exclusions_read,
+    }))
+}
+
+/// A platform and the handle of a program on it.
+pub fn program(platform: &str, handle: &str) -> Result<(Source, String), String> {
     let source = match platform {
         "hackerone" => Source::HackerOne,
         "intigriti" => Source::Intigriti,
@@ -194,14 +224,21 @@ fn scope(args: &[String]) -> Result<Command, String> {
     if handle.is_empty() || handle.len() > 100 || !handle.bytes().all(plain) {
         return Err("The program is its handle: the last part of its address.".into());
     }
-    Ok(Command::Scope(Request {
-        source,
-        handle: handle.to_string(),
-        out,
-        rate,
-        deny,
-        exclusions_read,
-    }))
+    Ok((source, handle.to_string()))
+}
+
+/// The value of `--automated`.
+pub fn rate(value: &str) -> Result<u32, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|n| (1..=50).contains(n))
+        .ok_or_else(|| "--automated is a number of requests a second from 1 to 50".into())
+}
+
+/// The value of `--deny`.
+pub fn deny(entry: &str) -> Result<String, String> {
+    crate::scope::denied(entry).map_err(|why| format!("--deny {entry}: {why}"))
 }
 
 #[cfg(test)]

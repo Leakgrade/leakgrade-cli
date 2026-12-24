@@ -29,11 +29,16 @@ pub fn read(platform: &Platform, handle: &str) -> Result<Program, String> {
     if let Some(n) = max_rate {
         rules.push(format!("Automated tools: {n} requests a second at most."));
     }
-    for (key, label) in [
-        ("userAgent", "Required User-Agent"),
-        ("requestHeader", "Required header"),
+    let required = |key: &str| {
+        let value = asked[key].as_str().map(str::trim);
+        value.filter(|v| !v.is_empty()).map(String::from)
+    };
+    let (user_agent, header) = (required("userAgent"), required("requestHeader"));
+    for (label, value) in [
+        ("Required User-Agent", &user_agent),
+        ("Required header", &header),
     ] {
-        if let Some(value) = asked[key].as_str().filter(|v| !v.trim().is_empty()) {
+        if let Some(value) = value {
             rules.push(format!("{label}: {value}"));
         }
     }
@@ -42,6 +47,8 @@ pub fn read(platform: &Platform, handle: &str) -> Result<Program, String> {
         page: "the program's page on Intigriti".into(),
         assets,
         rules,
+        user_agent,
+        header,
         max_rate,
     })
 }

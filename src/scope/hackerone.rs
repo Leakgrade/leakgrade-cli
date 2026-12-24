@@ -42,6 +42,8 @@ pub fn read(platform: &Platform, handle: &str) -> Result<Program, String> {
         page: format!("https://hackerone.com/{handle}"),
         assets,
         rules: vec!["HackerOne gives testing rules only in the text of the policy.".into()],
+        user_agent: None,
+        header: None,
         max_rate: None,
     })
 }
