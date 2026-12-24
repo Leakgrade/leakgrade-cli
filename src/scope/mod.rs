@@ -118,11 +118,33 @@ fn check_automated(
     let left: Vec<String> = [&scope.unsaid[..], &scope.by_hand[..]].concat();
     if !left.is_empty() && !exclusions_read {
         return Err(format!(
-            "The program excludes these too, and a scope file cannot hold them. Nothing was written:\n{}Add each host or path they mean with --deny, then add --exclusions-read.",
-            lines(&left)
+            "The program excludes these too, and a scope file cannot hold them. Nothing was written:\n{}Read them, then run the same command again with this added:\n\n  {}--exclusions-read\n\nCheck that every host and path they mean has its own --deny. --exclusions-read says that you did.",
+            lines(&left),
+            suggested(&left)
         ));
     }
     Ok(())
+}
+
+/// A `--deny` for each path in the sentences. Plain characters only: the text
+/// is the platform's, and the user pastes this in a shell.
+fn suggested(exclusions: &[String]) -> String {
+    let mut found = std::collections::BTreeSet::new();
+    for word in exclusions
+        .iter()
+        .flat_map(|e| e.split(|c: char| c.is_whitespace() || ",;()\"'".contains(c)))
+    {
+        let word = word.trim_end_matches(['.', ':', '*']);
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"/-_.".contains(&b);
+        let is_path = word.starts_with('/') || word.ends_with('/');
+        if is_path && word.bytes().all(plain) {
+            let path = format!("/{}", word.trim_start_matches('/'));
+            if hosts::denied(&path).is_ok() {
+                found.insert(path);
+            }
+        }
+    }
+    found.iter().map(|p| format!("--deny {p} ")).collect()
 }
 
 /// One line for each entry. What the platform sent cannot control the terminal.

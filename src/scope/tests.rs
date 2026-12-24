@@ -315,6 +315,16 @@ fn intigriti_refusals_write_nothing() {
 }
 
 #[test]
+fn paths_in_a_sentence_are_suggested_and_safe_to_paste() {
+    let text = "pages (/hs-fs/, landing/, /datasheet, /video/...) and/or CTF / $(id)/ /a;rm/ /`id`/ /../x/";
+    assert_eq!(
+        suggested(&[text.into()]),
+        "--deny /a --deny /datasheet --deny /hs-fs/ --deny /landing/ --deny /rm/ --deny /video/ "
+    );
+    assert_eq!(suggested(&["any challenge".into()]), "");
+}
+
+#[test]
 fn a_missing_token_is_named_and_nothing_is_asked() {
     let request = Request {
         source: Source::HackerOne,
