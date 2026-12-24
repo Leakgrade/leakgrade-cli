@@ -28,11 +28,17 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub fn from_assets(assets: &[Asset]) -> Result<Scope, String> {
+    /// `denied` are entries the user adds: a host, `/path` or `host/path`.
+    pub fn from_assets(assets: &[Asset], denied: &[String]) -> Result<Scope, String> {
         let mut scope = Scope::default();
+        scope.deny.extend(denied.iter().cloned());
         for asset in assets {
-            // Some programs list several hosts in one asset.
-            for name in asset.name.split(',').map(str::trim) {
+            // Some programs list several hosts in one asset. A sentence with
+            // commas is one entry: in pieces nobody can read it.
+            let names: Vec<&str> = asset.name.split(',').map(str::trim).collect();
+            let text = asset.kind == Kind::Other && names.iter().any(|n| hosts::place(n).is_err());
+            let names = if text { vec![asset.name.trim()] } else { names };
+            for name in names {
                 if asset.in_scope {
                     scope.add_allowed(name, asset.kind);
                 } else {
@@ -141,20 +147,24 @@ mod tests {
 
     #[test]
     fn out_of_scope_wins_and_nothing_is_lost_silently() {
-        let s = Scope::from_assets(&[
-            asset("*.example.com", Kind::Host, true),
-            asset("https://a.example.net, b.example.net", Kind::Host, true),
-            asset("both.example.com", Kind::Host, true),
-            asset("https://p.example.com/app/*", Kind::Host, true),
-            asset("q.example.com:8443", Kind::Host, true),
-            asset("192.0.2.0/24", Kind::Host, true),
-            asset("com.example.app", Kind::Other, true),
-            asset("both.example.com", Kind::Host, false),
-            asset("admin.example.com:8080", Kind::Host, false),
-            asset("a.example.net/pay/*", Kind::Host, false),
-            asset("dev*.example.com", Kind::Host, false),
-            asset("Our support staff", Kind::Other, false),
-        ])
+        let s = Scope::from_assets(
+            &[
+                asset("*.example.com", Kind::Host, true),
+                asset("https://a.example.net, b.example.net", Kind::Host, true),
+                asset("both.example.com", Kind::Host, true),
+                asset("https://p.example.com/app/*", Kind::Host, true),
+                asset("q.example.com:8443", Kind::Host, true),
+                asset("192.0.2.0/24", Kind::Host, true),
+                asset("com.example.app", Kind::Other, true),
+                asset("both.example.com", Kind::Host, false),
+                asset("admin.example.com:8080", Kind::Host, false),
+                asset("a.example.net/pay/*", Kind::Host, false),
+                asset("dev*.example.com", Kind::Host, false),
+                asset("Our pages (/a/, /b/)", Kind::Other, false),
+                asset("x.example.com, y.example.com", Kind::Other, false),
+            ],
+            &["/added/".into()],
+        )
         .unwrap();
         let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>();
         assert_eq!(
@@ -164,9 +174,12 @@ mod tests {
         assert_eq!(
             list(&s.deny),
             [
+                "/added/",
                 "a.example.net/pay/",
                 "admin.example.com",
-                "both.example.com"
+                "both.example.com",
+                "x.example.com",
+                "y.example.com"
             ]
         );
         assert_eq!(s.left_out.len(), 5, "{:?}", s.left_out);
@@ -174,23 +187,26 @@ mod tests {
             s.unsaid,
             ["dev*.example.com: a wildcard in the middle of a name"]
         );
-        assert_eq!(s.by_hand, ["Our support staff"]);
+        assert_eq!(s.by_hand, ["Our pages (/a/, /b/)"]);
     }
 
     #[test]
     fn a_program_without_a_usable_host_is_refused() {
-        assert!(Scope::from_assets(&[]).is_err());
-        assert!(Scope::from_assets(&[
-            asset("a.example.com", Kind::Host, true),
-            asset("a.example.com", Kind::Host, false),
-        ])
+        assert!(Scope::from_assets(&[], &[]).is_err());
+        assert!(Scope::from_assets(
+            &[
+                asset("a.example.com", Kind::Host, true),
+                asset("a.example.com", Kind::Host, false),
+            ],
+            &[]
+        )
         .is_err());
     }
 
     #[test]
     fn automated_testing_is_off_without_a_rate() {
         let program = Program::for_test(vec![asset("a.example.com", Kind::Host, true)]);
-        let scope = Scope::from_assets(&program.assets).unwrap();
+        let scope = Scope::from_assets(&program.assets, &[]).unwrap();
         let read = |rate| -> serde_json::Value {
             serde_json::from_str(&text(&program, &scope, rate)).unwrap()
         };

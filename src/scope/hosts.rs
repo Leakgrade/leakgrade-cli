@@ -50,6 +50,18 @@ pub fn place(asset: &str) -> Result<Place, &'static str> {
     })
 }
 
+/// A denied entry the user gives: `host`, `host/path` or `/path`.
+pub fn denied(entry: &str) -> Result<String, &'static str> {
+    if let Some(rest) = entry.strip_prefix('/') {
+        if rest.contains(|c: char| c.is_whitespace() || c.is_control() || "?#\\".contains(c)) {
+            return Err("not a plain path");
+        }
+        return path(rest)?.ok_or("that would deny everything");
+    }
+    let p = place(entry)?;
+    Ok(format!("{}{}", p.host, p.path.unwrap_or_default()))
+}
+
 fn is_ipv4(s: &str) -> bool {
     s.parse::<std::net::Ipv4Addr>().is_ok()
 }
@@ -127,6 +139,16 @@ mod tests {
         );
         assert_eq!(read("a.example.com/api/*").1.unwrap(), "/api/");
         assert_eq!(read("a.example.com/api").1.unwrap(), "/api");
+    }
+
+    #[test]
+    fn entries_the_user_denies() {
+        assert_eq!(denied("/hubfs/").unwrap(), "/hubfs/");
+        assert_eq!(denied("/hubfs/*").unwrap(), "/hubfs/");
+        assert_eq!(denied("A.example.com/x").unwrap(), "a.example.com/x");
+        for bad in ["/", "/*", "", "/a?b", "/a b", "/../a", "pages"] {
+            assert!(denied(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

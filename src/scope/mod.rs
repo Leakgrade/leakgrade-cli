@@ -13,6 +13,7 @@ mod tests;
 
 use std::path::PathBuf;
 
+pub use hosts::denied;
 use platform::Platform;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,10 @@ pub struct Request {
     /// Requests a second. Only when the user says the rules allow automated
     /// testing.
     pub rate: Option<u32>,
+    /// What the user denies on top of the program.
+    pub deny: Vec<String>,
+    /// The user has dealt with the exclusions the file cannot hold.
+    pub exclusions_read: bool,
 }
 
 /// Reads the program, writes the file and returns what to print. `env` looks
@@ -85,16 +90,21 @@ fn save(request: &Request, platform: &Platform) -> Result<String, String> {
         Source::HackerOne => hackerone::read(platform, &request.handle)?,
         Source::Intigriti => intigriti::read(platform, &request.handle)?,
     };
-    let scope = file::Scope::from_assets(&program.assets)?;
+    let scope = file::Scope::from_assets(&program.assets, &request.deny)?;
     if let Some(rate) = request.rate {
-        check_automated(&program, &scope, rate)?;
+        check_automated(&program, &scope, rate, request.exclusions_read)?;
     }
     file::write(&request.out, &file::text(&program, &scope, request.rate))
         .map_err(|e| format!("{}: {e}", request.out.display()))?;
     Ok(summary(request, &program, &scope))
 }
 
-fn check_automated(program: &Program, scope: &file::Scope, rate: u32) -> Result<(), String> {
+fn check_automated(
+    program: &Program,
+    scope: &file::Scope,
+    rate: u32,
+    exclusions_read: bool,
+) -> Result<(), String> {
     if let Some(max) = program.max_rate {
         if max == 0 {
             return Err("The program does not allow automated tools.".into());
@@ -105,10 +115,11 @@ fn check_automated(program: &Program, scope: &file::Scope, rate: u32) -> Result<
             ));
         }
     }
-    if !scope.unsaid.is_empty() {
+    let left: Vec<String> = [&scope.unsaid[..], &scope.by_hand[..]].concat();
+    if !left.is_empty() && !exclusions_read {
         return Err(format!(
-            "A scope file cannot hold these exclusions, so automated testing stays off:\n{}Run the command without --automated and keep to them yourself.",
-            lines(&scope.unsaid)
+            "The program excludes these too, and a scope file cannot hold them. Nothing was written:\n{}Add each host or path they mean with --deny, then add --exclusions-read.",
+            lines(&left)
         ));
     }
     Ok(())

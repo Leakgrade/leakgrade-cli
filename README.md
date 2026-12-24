@@ -63,7 +63,7 @@ leakgrade scope intigriti example-program --out scope.json
 
 - **Out of scope always wins**, also under a wildcard.
 - What the file cannot hold is printed, so you can keep to it yourself: apps, address ranges, an asset limited to one path or port.
-- Automated testing is off in the file. When the program's rules allow it, add `--automated 2` for at most 2 requests a second. The command refuses this when the program gives a lower limit, or when an exclusion does not fit in the file.
+- Automated testing is off in the file. When the program's rules allow it, add `--automated 2` for at most 2 requests a second. The command refuses this when the program gives a lower limit, or when an exclusion does not fit in the file, such as one written as a sentence. Add the hosts and paths it means with `--deny /path/`, then confirm with `--exclusions-read`.
 - Your token goes to that platform and nowhere else. Nothing is sent to Leakgrade, and no host in the scope gets a request.
 - Only you can read the file. The name and scope of a private program are confidential: do not commit it.
 

@@ -74,6 +74,9 @@ Options of scope, which writes a bug bounty program's scope to a file:
   --out <file>          The file to write (default scope.json); it is replaced
   --automated <rate>    Allow automated testing, at most this many requests a
                         second. Only when the program's rules allow it
+  --deny <entry>        Deny a host, host/path or /path as well. Can be repeated
+  --exclusions-read     With --automated: you read the exclusions that do not
+                        fit in the file and denied what they mean
 
 It reads HACKERONE_USER and HACKERONE_TOKEN, or INTIGRITI_TOKEN. They are sent
 to that platform only, and nothing is sent to Leakgrade.
@@ -154,10 +157,19 @@ fn scope(args: &[String]) -> Result<Command, String> {
     let mut words = Vec::new();
     let mut out = PathBuf::from("scope.json");
     let mut rate = None;
+    let mut deny = Vec::new();
+    let mut exclusions_read = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--out" => out = it.next().ok_or("--out needs a value")?.into(),
+            "--deny" => {
+                let entry = it.next().ok_or("--deny needs a value")?;
+                deny.push(
+                    crate::scope::denied(entry).map_err(|why| format!("--deny {entry}: {why}"))?,
+                );
+            }
+            "--exclusions-read" => exclusions_read = true,
             "--automated" => {
                 let given = it.next().and_then(|v| v.parse().ok());
                 rate = Some(
@@ -187,6 +199,8 @@ fn scope(args: &[String]) -> Result<Command, String> {
         handle: handle.to_string(),
         out,
         rate,
+        deny,
+        exclusions_read,
     }))
 }
 
@@ -231,6 +245,12 @@ mod tests {
         };
         assert_eq!((r.source, r.handle.as_str()), (Source::Intigriti, "acme"));
         assert_eq!((r.out, r.rate), (PathBuf::from("a.json"), Some(3)));
+        let Command::Scope(r) = p("scope intigriti acme --deny /x/ --deny b.test/y").unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(r.deny, ["/x/", "b.test/y"]);
+        assert!(!r.exclusions_read);
         let Command::Scope(r) = p("scope hackerone acme").unwrap() else {
             panic!()
         };
@@ -243,6 +263,8 @@ mod tests {
             "scope hackerone acme --automated 0",
             "scope hackerone acme --automated",
             "scope hackerone acme --token x",
+            "scope hackerone acme --deny",
+            "scope hackerone acme --deny /",
         ] {
             assert!(p(bad).is_err(), "{bad}");
         }

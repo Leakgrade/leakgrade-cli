@@ -72,6 +72,15 @@ struct Run {
 }
 
 fn run_with(source: Source, rate: Option<u32>, answers: Vec<(&str, u16, Value)>) -> Run {
+    run_after_reading(source, rate, answers, false)
+}
+
+fn run_after_reading(
+    source: Source,
+    rate: Option<u32>,
+    answers: Vec<(&str, u16, Value)>,
+    exclusions_read: bool,
+) -> Run {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let out = std::env::temp_dir().join(format!("lg-scope-{}-{n}.json", std::process::id()));
@@ -81,6 +90,8 @@ fn run_with(source: Source, rate: Option<u32>, answers: Vec<(&str, u16, Value)>)
         handle: "acme".into(),
         out: out.clone(),
         rate,
+        deny: vec!["/added/".into()],
+        exclusions_read,
     };
     let result = save(
         &request,
@@ -133,11 +144,14 @@ fn hackerone_reads_every_page_and_follows_no_link() {
         ],
     );
     let text = run.result.unwrap();
-    assert!(text.contains("1 allowed, 1 denied. Automated testing is off."));
+    assert!(text.contains("1 allowed, 2 denied. Automated testing is off."));
     assert!(text.contains("com.example.app: not a host"));
     let file = run.file.unwrap();
     assert_eq!(file["scope"]["allow_hosts"], json!(["*.example.com"]));
-    assert_eq!(file["scope"]["deny"], json!(["admin.example.com"]));
+    assert_eq!(
+        file["scope"]["deny"],
+        json!(["/added/", "admin.example.com"])
+    );
     assert_eq!(run.asked.len(), 3);
     assert!(run.asked.iter().all(|a| a.ends_with("Bearer s3cret")));
 }
@@ -235,7 +249,7 @@ fn intigriti_reads_the_scope_and_the_rules() {
     assert_eq!(file["mode"], "replay");
     assert_eq!(
         file["scope"],
-        json!({"allow_hosts": ["*.example.com", "www.example.org"], "deny": ["pay.example.com"]})
+        json!({"allow_hosts": ["*.example.com", "www.example.org"], "deny": ["/added/", "pay.example.com"]})
     );
 }
 
@@ -279,6 +293,21 @@ fn intigriti_refusals_write_nothing() {
         assert!(error.contains(want), "{error}");
         assert!(run.file.is_none());
     }
+    // An exclusion in words stops automated testing too, until it is read.
+    let words = || {
+        let domains = vec![
+            ("Url", "Tier 1", "a.example.com"),
+            ("Other", "Out of scope", "our pages (/x/, /y/)"),
+        ];
+        inti("Open", json!(5), domains)
+    };
+    let error = run_with(Source::Intigriti, Some(2), words())
+        .result
+        .unwrap_err();
+    assert!(error.contains("our pages (/x/, /y/)"), "{error}");
+    let run = run_after_reading(Source::Intigriti, Some(2), words(), true);
+    assert!(run.result.unwrap().contains("our pages (/x/, /y/)"));
+    assert_eq!(run.file.unwrap()["mode"], "replay");
     // Without automated testing the same program gives a file and a warning.
     let run = run_with(Source::Intigriti, None, inti("Open", Value::Null, odd));
     assert!(run.result.unwrap().contains("OUT OF SCOPE"));
@@ -292,6 +321,8 @@ fn a_missing_token_is_named_and_nothing_is_asked() {
         handle: "acme".into(),
         out: "unused.json".into(),
         rate: None,
+        deny: vec![],
+        exclusions_read: false,
     };
     let env = |name: &str| (name == "HACKERONE_USER").then(|| "me".to_string());
     assert!(run(&request, env).unwrap_err().contains("HACKERONE_TOKEN"));
