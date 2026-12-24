@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::owner::mine;
 use super::{From, Run};
 use crate::args::{deny, program, rate};
 use crate::scope::Request;
@@ -24,6 +25,7 @@ pub fn parse(args: &[String], now: u64) -> Result<Run, String> {
         user_agent: None,
         credentials: None,
         no_logins: false,
+        mine: Default::default(),
         proxy: None,
         proxy_ca: None,
         out: PathBuf::from(format!("leakgrade-run-{now}")),
@@ -42,6 +44,9 @@ pub fn parse(args: &[String], now: u64) -> Result<Run, String> {
             "--user-agent" => run.user_agent = Some(value()?.clone()),
             "--credentials" => run.credentials = Some(value()?.into()),
             "--no-logins" => run.no_logins = true,
+            "--mine" => {
+                run.mine.insert(mine(value()?)?);
+            }
             "--proxy" => {
                 run.proxy = Some(
                     value()?
@@ -156,6 +161,7 @@ mod tests {
             "intigriti acme a.har --automated 2 --proxy 192.0.2.1:8080",
             "intigriti acme a.har --automated 2 --approve-writes",
             "intigriti acme a.har --automated 2 -x",
+            "intigriti acme a.har --automated 2 --mine 42",
             "lab http://app.example.com a.har",
             "lab http://localhost.example.com a.har",
             "lab http://localhost:3000@app.example.com a.har",

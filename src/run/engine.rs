@@ -83,8 +83,9 @@ impl Engine {
             .map_err(|_| "The engine's list of logins could not be read. Nothing was sent.".into())
     }
 
-    /// Sends the plan in the run's directory.
-    pub fn replay(&self, run: &Run, targets: &[String]) -> Result<(), String> {
+    /// Sends the plan in the run's directory. The user said that the objects of
+    /// the tests in `owned` are theirs.
+    pub fn replay(&self, run: &Run, targets: &[String], owned: &[&str]) -> Result<(), String> {
         let mut command = self.command(SENDER);
         command.arg("replay");
         for (option, file) in [
@@ -97,6 +98,9 @@ impl Engine {
         }
         for target in targets {
             command.args(["--target", target]);
+        }
+        for test in owned {
+            command.args(["--owned", test]);
         }
         for header in &run.headers {
             command.args(["--header", header]);

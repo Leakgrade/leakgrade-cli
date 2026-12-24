@@ -6,11 +6,13 @@
 pub mod args;
 pub mod engine;
 mod logins;
+mod owner;
 mod plan;
 mod report;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -40,6 +42,8 @@ pub struct Run {
     pub credentials: Option<PathBuf>,
     /// Do not use the logins that are in the captures.
     pub no_logins: bool,
+    /// Objects of the user's own accounts, as `order/42`.
+    pub mine: BTreeSet<String>,
     pub proxy: Option<SocketAddr>,
     pub proxy_ca: Option<PathBuf>,
     /// The directory for the run's files. It must not exist yet.
@@ -71,7 +75,7 @@ fn go(run: &Run, engine: &Engine, current: &Current) -> Result<String, String> {
             .ok_or("The engine's list of logins could not be read. Nothing was sent.")?;
     }
     let made = engine.plan(&run.captures, &current.hosts)?;
-    let chosen = plan::choose(&made, &logins, run.now)?;
+    let chosen = plan::choose(&made, &logins, &run.mine, run.now)?;
     let mut text = format!("Scope: {}\n", clean(&current.name));
     if chosen.tests.is_empty() {
         text.push_str("\nNothing to send.\n");
@@ -107,7 +111,7 @@ fn go(run: &Run, engine: &Engine, current: &Current) -> Result<String, String> {
             format!("{host}={url}")
         })
         .collect::<Vec<_>>();
-    engine.replay(run, &targets)?;
+    engine.replay(run, &targets, &chosen.confirmed())?;
 
     let evidence = std::fs::read(file("evidence.har"))
         .map_err(|e| format!("{}: {e}", file("evidence.har").display()))?;

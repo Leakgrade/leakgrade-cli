@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use super::logins::{Logins, State};
+use super::owner;
 use crate::scope::clean;
 
 const ANONYMOUS: &str = "anonymous";
@@ -19,6 +20,8 @@ pub struct Test {
     who: String,
     /// The captures that the login comes from.
     source: Option<String>,
+    /// The user said that its object is theirs.
+    confirmed: bool,
     item: Value,
 }
 
@@ -35,6 +38,7 @@ impl Test {
             object: text(&item["object"]["id"]),
             who: text(&item["identity"])?,
             source: None,
+            confirmed: false,
             item: item.clone(),
         })
     }
@@ -70,22 +74,39 @@ pub struct Chosen {
     no_login_tests: usize,
     expired: BTreeSet<String>,
     expired_tests: usize,
+    /// Objects that may belong to a stranger.
+    unsure: BTreeSet<String>,
+    unsure_tests: usize,
     writes: usize,
     by_hand: usize,
 }
 
-/// Keeps what can be sent as it is: a read, by someone who can be that person.
-pub fn choose(plan: &Value, logins: &Logins, now: u64) -> Result<Chosen, String> {
+/// Keeps what can be sent as it is: a read, of an object of the user's own
+/// accounts, by someone who can be that person.
+pub fn choose(
+    plan: &Value,
+    logins: &Logins,
+    mine: &BTreeSet<String>,
+    now: u64,
+) -> Result<Chosen, String> {
     let unreadable = "The engine's test plan could not be read. Nothing was sent.";
     let mut chosen = Chosen::default();
+    let mut unused = mine.clone();
     for item in plan["items"].as_array().ok_or(unreadable)? {
         let mut test = Test::from_item(item).ok_or(unreadable)?;
+        if let Some(object) = owner::unknown(item) {
+            unused.remove(&object);
+            test.confirmed = mine.contains(&object);
+        }
         // The other kinds need a changed token, a changed request or a step
         // before it.
         if !matches!(item["kind"].as_str(), Some("cross-identity" | "vertical")) {
             chosen.by_hand += 1;
         } else if item["risk"] != "read" || !matches!(test.method.as_str(), "GET" | "HEAD") {
             chosen.writes += 1;
+        } else if let Some(object) = owner::unknown(item).filter(|o| !mine.contains(o)) {
+            chosen.unsure_tests += 1;
+            chosen.unsure.insert(object);
         } else if !test.signed_in() {
             chosen.tests.push(test);
         } else {
@@ -105,12 +126,24 @@ pub fn choose(plan: &Value, logins: &Logins, now: u64) -> Result<Chosen, String>
             }
         }
     }
+    if !unused.is_empty() {
+        return Err(format!(
+            "No test needs this: {}. Look at the objects that a run without it names. Nothing was sent.",
+            owner::options(&unused)
+        ));
+    }
     Ok(chosen)
 }
 
 impl Chosen {
     pub fn hosts(&self) -> BTreeSet<&str> {
         self.tests.iter().map(|t| t.host.as_str()).collect()
+    }
+
+    /// The tests whose object the user confirmed.
+    pub fn confirmed(&self) -> Vec<&str> {
+        let tests = self.tests.iter().filter(|t| t.confirmed);
+        tests.map(|t| t.id.as_str()).collect()
     }
 
     pub fn file(&self) -> String {
@@ -130,6 +163,13 @@ impl Chosen {
                     .join(", "),
             )
         };
+        if self.unsure_tests > 0 {
+            out.push_str(&format!(
+                "  {} use an object that may be a stranger's: the capture does not show your account creating it.\n    Add only what is yours: {}\n",
+                self.unsure_tests,
+                owner::options(&self.unsure)
+            ));
+        }
         if self.expired_tests > 0 {
             out.push_str(&format!(
                 "  {} need a login that has ended. Make a new capture, for: {}\n",

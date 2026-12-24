@@ -100,7 +100,7 @@ leakgrade run intigriti example-program capture.har --automated 2 --dry-run
 - When the program requires a header or a User-Agent, the run stops until you give it with `--header "Name: value"` or `--user-agent`. HackerOne has these only in the text of the policy, so read it.
 - `--proxy 127.0.0.1:8080 --proxy-ca <file>` sends everything through your own proxy, such as Burp or Caido.
 - Tests as a signed-in account use the logins that are in the captures. Record each of your test accounts in its own file, such as `alice.har` and `bob.har`, and give both: the dry run then shows which account sends what. Use your own test accounts only.
-- A test on another account's object needs a capture in which that account creates or changes the object. Only reading it does not show whose it is.
+- A test on another account's object needs a capture in which that account creates the object. When the capture only shows the account changing it, the run holds the test back and names the object, because following a stranger looks the same. If it belongs to your own test account, add `--mine order/42`. Only reading an object gives no test.
 - A login goes only to the host it was captured on, and `leakgrade` never shows it. Capture shortly before a run: a session that has ended cannot test anything.
 - `--no-logins` sends only the tests without a login. To give a login yourself, use `--credentials logins.json`, with `{"<identity>": {"Cookie": "..."}}`.
 - An answer under "TO CHECK" is not a vulnerability yet. The data may be public. You decide.
