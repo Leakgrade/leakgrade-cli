@@ -2,6 +2,7 @@
 
 mod api;
 mod args;
+mod js;
 mod result;
 mod run;
 mod scope;
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
             }
         },
         Ok(Command::Scope(request)) => shown(scope::run(&request, |k| std::env::var(k).ok())),
+        Ok(Command::Js(js)) => shown(js::run(&js, |k| std::env::var(k).ok())),
         Ok(Command::Run(request)) => shown(run::run(&request, |k| std::env::var(k).ok())),
         Err(msg) => {
             eprintln!("leakgrade: {msg}\n\n{}", args::USAGE);

@@ -69,6 +69,21 @@ leakgrade scope intigriti example-program --out scope.json
 
 The program's own rules come first. Read them before you test.
 
+## Read an app's JavaScript
+
+`leakgrade js` lists what the scripts of an app call: the method, the path, the names of the parameters, and Supabase tables and functions. An app's scripts often name more than you clicked through. It also points at secrets in the scripts.
+
+```sh
+leakgrade js capture.har --scope scope.json
+```
+
+- It reads your captures (HAR, Burp XML or Caido JSON) on your computer and **sends nothing**, to the app or to Leakgrade.
+- `--scope scope.json` reads only scripts from the hosts in a program's scope. Or name them with `--host app.example.com` or `--host "*.example.com"`. The hosts it left out are listed, because an app's own scripts can be on another host.
+- `{}` in a path is a part that the script fills in, such as an id.
+- Turn off the browser's cache before you capture. A cached script is not in the capture, and is listed as not read.
+- Not read: scripts written inside an HTML page, and scripts that the page did not load while you captured.
+- `--json` prints the result for other tools.
+
 ## Test inside a program's scope
 
 `leakgrade run` finds out what an account, or nobody at all, may read. It takes your own captures of the app (HAR, Burp XML or Caido JSON), works out which reads were never tried by someone who should not see the data, and tries them.
@@ -93,11 +108,13 @@ leakgrade run intigriti example-program capture.har --automated 2 --dry-run
 
 Try it first on an app on your own computer: `leakgrade run lab http://localhost:3000 capture.har`.
 
-The tests are planned and sent by two engine programs, `keelscan` and `keelscan-active`, which are not published yet. `leakgrade` looks for them in the directory `LEAKGRADE_ENGINE`, or on `PATH`.
+`run` and `js` need the engine programs `keelscan`, `keelscan-active` and `keelscan-engine`, which are not published. `leakgrade` looks for them in the directory `LEAKGRADE_ENGINE`, or on `PATH`.
 
 ## What is sent
 
 By `upload`: only the capture files you name, to `https://leakgrade.com/api/v1/captures`, with your token. Leakgrade keeps them in memory while it scans them and then deletes them; the report keeps the findings with secret values masked. A HAR holds your test accounts' sessions: use test accounts only, and do not keep captures as build artifacts.
+
+By `js`: nothing.
 
 By `run`: the tests, to the hosts in scope. Your platform token goes to that platform only. Nothing is sent to Leakgrade.
 
