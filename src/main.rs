@@ -3,6 +3,7 @@
 mod api;
 mod args;
 mod result;
+mod scope;
 
 use std::fs;
 use std::io::Write;
@@ -28,6 +29,16 @@ fn main() -> ExitCode {
         }
         Ok(Command::Upload(up)) => match upload(&up) {
             Ok(code) => code,
+            Err(msg) => {
+                eprintln!("leakgrade: {msg}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Command::Scope(request)) => match scope::run(&request, |k| std::env::var(k).ok()) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
             Err(msg) => {
                 eprintln!("leakgrade: {msg}");
                 ExitCode::from(2)

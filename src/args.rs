@@ -1,6 +1,8 @@
-//! Command-line arguments, parsed by hand: the tool has one command.
+//! Command-line arguments, parsed by hand: the tool has two commands.
 
 use std::path::PathBuf;
+
+use crate::scope::{Request, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailOn {
@@ -43,6 +45,7 @@ pub struct Upload {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Upload(Upload),
+    Scope(Request),
     Help,
     Version,
 }
@@ -52,8 +55,9 @@ Send captures of your signed-in app to Leakgrade.
 
 Usage:
   leakgrade upload <capture.har> [<second-account.har>] --app <host> [options]
+  leakgrade scope hackerone|intigriti <program> [options]
 
-Options:
+Options of upload:
   --app <host>          Your app's address, for example app.example.com
   --names <A>,<B>       Names for the two accounts, shown in the report
   --wait                Wait for the scan and print the result
@@ -66,6 +70,14 @@ Options:
 The API token is read from LEAKGRADE_TOKEN, never from an argument.
 Make one on your Leakgrade account page.
 
+Options of scope, which writes a bug bounty program's scope to a file:
+  --out <file>          The file to write (default scope.json); it is replaced
+  --automated <rate>    Allow automated testing, at most this many requests a
+                        second. Only when the program's rules allow it
+
+It reads HACKERONE_USER and HACKERONE_TOKEN, or INTIGRITI_TOKEN. They are sent
+to that platform only, and nothing is sent to Leakgrade.
+
 Exit codes: 0 done, 1 --fail-on matched, 2 error.
 ";
 
@@ -75,6 +87,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         None | Some("help" | "-h" | "--help") => return Ok(Command::Help),
         Some("version" | "-V" | "--version") => return Ok(Command::Version),
         Some("upload") => {}
+        Some("scope") => return scope(it.as_slice()),
         Some(other) => return Err(format!("Unknown command: {other}")),
     }
     let mut up = Upload {
@@ -137,6 +150,46 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     Ok(Command::Upload(up))
 }
 
+fn scope(args: &[String]) -> Result<Command, String> {
+    let mut words = Vec::new();
+    let mut out = PathBuf::from("scope.json");
+    let mut rate = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--out" => out = it.next().ok_or("--out needs a value")?.into(),
+            "--automated" => {
+                let given = it.next().and_then(|v| v.parse().ok());
+                rate = Some(
+                    given
+                        .filter(|n| (1..=50).contains(n))
+                        .ok_or("--automated is a number of requests a second from 1 to 50")?,
+                );
+            }
+            flag if flag.starts_with("--") => return Err(format!("Unknown option: {flag}")),
+            word => words.push(word),
+        }
+    }
+    let [platform, handle] = words[..] else {
+        return Err("Give a platform and a program: scope hackerone <program>".into());
+    };
+    let source = match platform {
+        "hackerone" => Source::HackerOne,
+        "intigriti" => Source::Intigriti,
+        _ => return Err("The platform is hackerone or intigriti.".into()),
+    };
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    if handle.is_empty() || handle.len() > 100 || !handle.bytes().all(plain) {
+        return Err("The program is its handle: the last part of its address.".into());
+    }
+    Ok(Command::Scope(Request {
+        source,
+        handle: handle.to_string(),
+        out,
+        rate,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +221,31 @@ mod tests {
         assert!(p("upload a.har --app x --token abc").is_err());
         assert!(p("upload a.har --app x --wait --fail-on sometimes").is_err());
         assert!(p("frobnicate").is_err());
+    }
+
+    #[test]
+    fn scope_of_a_program() {
+        let Command::Scope(r) = p("scope intigriti acme --out a.json --automated 3").unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((r.source, r.handle.as_str()), (Source::Intigriti, "acme"));
+        assert_eq!((r.out, r.rate), (PathBuf::from("a.json"), Some(3)));
+        let Command::Scope(r) = p("scope hackerone acme").unwrap() else {
+            panic!()
+        };
+        assert_eq!((r.out, r.rate), (PathBuf::from("scope.json"), None));
+        for bad in [
+            "scope",
+            "scope hackerone",
+            "scope bugcrowd acme",
+            "scope hackerone acme/../me",
+            "scope hackerone acme --automated 0",
+            "scope hackerone acme --automated",
+            "scope hackerone acme --token x",
+        ] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
