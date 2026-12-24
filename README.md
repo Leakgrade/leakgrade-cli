@@ -52,9 +52,26 @@ Exit codes: `0` done, `1` the scan added a finding that matches `--fail-on`, `2`
 
 "New" means not in your previous capture of the same app. On the first capture of an app every finding counts as new. Rules you set aside as "Not an issue" never fail the build.
 
+## The scope of a bug bounty program
+
+`leakgrade scope` reads a program on HackerOne or Intigriti with your own API token and writes its scope to a file: the hosts it allows and the hosts and paths it excludes.
+
+```sh
+export INTIGRITI_TOKEN=...   # or HACKERONE_USER and HACKERONE_TOKEN
+leakgrade scope intigriti example-program --out scope.json
+```
+
+- **Out of scope always wins**, also under a wildcard.
+- What the file cannot hold is printed, so you can keep to it yourself: apps, address ranges, an asset limited to one path or port.
+- Automated testing is off in the file. When the program's rules allow it, add `--automated 2` for at most 2 requests a second. The command refuses this when the program gives a lower limit, or when an exclusion does not fit in the file, such as one written as a sentence. Add the hosts and paths it means with `--deny /path/`, then confirm with `--exclusions-read`.
+- Your token goes to that platform and nowhere else. Nothing is sent to Leakgrade, and no host in the scope gets a request.
+- Only you can read the file. The name and scope of a private program are confidential: do not commit it.
+
+The program's own rules come first. Read them before you test.
+
 ## What is sent
 
-Only the capture files you name, to `https://leakgrade.com/api/v1/captures`, with your token. Leakgrade keeps them in memory while it scans them and then deletes them; the report keeps the findings with secret values masked. A HAR holds your test accounts' sessions: use test accounts only, and do not keep captures as build artifacts.
+By `upload`: only the capture files you name, to `https://leakgrade.com/api/v1/captures`, with your token. Leakgrade keeps them in memory while it scans them and then deletes them; the report keeps the findings with secret values masked. A HAR holds your test accounts' sessions: use test accounts only, and do not keep captures as build artifacts.
 
 ## License
 
