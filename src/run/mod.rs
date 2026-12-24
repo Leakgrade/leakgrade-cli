@@ -5,6 +5,7 @@
 
 pub mod args;
 mod engine;
+mod logins;
 mod plan;
 mod report;
 #[cfg(test)]
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use crate::scope::{self, clean, Current};
 use engine::Engine;
+use logins::Logins;
 
 /// Whose permission the run has.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,11 +38,15 @@ pub struct Run {
     pub headers: Vec<String>,
     pub user_agent: Option<String>,
     pub credentials: Option<PathBuf>,
+    /// Do not use the logins that are in the captures.
+    pub no_logins: bool,
     pub proxy: Option<SocketAddr>,
     pub proxy_ca: Option<PathBuf>,
     /// The directory for the run's files. It must not exist yet.
     pub out: PathBuf,
     pub dry_run: bool,
+    /// In seconds since 1970, to know which logins have ended.
+    pub now: u64,
 }
 
 /// Does the run and returns what to print. `env` looks up an environment
@@ -58,9 +64,14 @@ pub fn run(run: &Run, env: impl Fn(&str) -> Option<String>) -> Result<String, St
 
 fn go(run: &Run, engine: &Engine, current: &Current) -> Result<String, String> {
     check_required(run, current)?;
-    let logins = plan::logins(run.credentials.as_deref())?;
+    let mut logins = Logins::from_file(run.credentials.as_deref())?;
+    if !run.no_logins {
+        logins = logins
+            .with_captured(&engine.logins(&run.captures)?)
+            .ok_or("The engine's list of logins could not be read. Nothing was sent.")?;
+    }
     let made = engine.plan(&run.captures, &current.hosts)?;
-    let chosen = plan::choose(&made, &logins)?;
+    let chosen = plan::choose(&made, &logins, run.now)?;
     let mut text = format!("Scope: {}\n", clean(&current.name));
     if chosen.tests.is_empty() {
         text.push_str("\nNothing to send.\n");

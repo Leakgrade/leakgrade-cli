@@ -1,10 +1,10 @@
 //! Which tests of the engine's plan a run sends.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::logins::{Logins, State};
 use crate::scope::clean;
 
 const ANONYMOUS: &str = "anonymous";
@@ -17,6 +17,8 @@ pub struct Test {
     path: String,
     object: Option<String>,
     who: String,
+    /// The captures that the login comes from.
+    source: Option<String>,
     item: Value,
 }
 
@@ -32,8 +34,13 @@ impl Test {
             path: text(&route["template"])?,
             object: text(&item["object"]["id"]),
             who: text(&item["identity"])?,
+            source: None,
             item: item.clone(),
         })
+    }
+
+    pub fn signed_in(&self) -> bool {
+        self.who != ANONYMOUS
     }
 
     pub fn line(&self) -> String {
@@ -43,7 +50,10 @@ impl Test {
         };
         let who = match self.who.as_str() {
             ANONYMOUS => "without a login".to_string(),
-            who => format!("as {who}"),
+            who => match &self.source {
+                Some(source) => format!("as {who} (login from {source})"),
+                None => format!("as {who}"),
+            },
         };
         clean(&format!(
             "{} {}{}{object}, {who}",
@@ -58,42 +68,41 @@ pub struct Chosen {
     /// Identities whose login was not given.
     no_login: BTreeSet<String>,
     no_login_tests: usize,
+    expired: BTreeSet<String>,
+    expired_tests: usize,
     writes: usize,
     by_hand: usize,
 }
 
-/// The identities in the credentials file. Its values are not looked at.
-pub fn logins(file: Option<&Path>) -> Result<BTreeSet<String>, String> {
-    let Some(file) = file else {
-        return Ok(BTreeSet::new());
-    };
-    let text = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    match serde_json::from_slice(&text) {
-        Ok(Value::Object(map)) => Ok(map.keys().cloned().collect()),
-        _ => Err(format!(
-            "{}: not a JSON object with a login for each identity.",
-            file.display()
-        )),
-    }
-}
-
 /// Keeps what can be sent as it is: a read, by someone who can be that person.
-pub fn choose(plan: &Value, logins: &BTreeSet<String>) -> Result<Chosen, String> {
+pub fn choose(plan: &Value, logins: &Logins, now: u64) -> Result<Chosen, String> {
     let unreadable = "The engine's test plan could not be read. Nothing was sent.";
     let mut chosen = Chosen::default();
     for item in plan["items"].as_array().ok_or(unreadable)? {
-        let test = Test::from_item(item).ok_or(unreadable)?;
+        let mut test = Test::from_item(item).ok_or(unreadable)?;
         // The other kinds need a changed token, a changed request or a step
         // before it.
         if !matches!(item["kind"].as_str(), Some("cross-identity" | "vertical")) {
             chosen.by_hand += 1;
         } else if item["risk"] != "read" || !matches!(test.method.as_str(), "GET" | "HEAD") {
             chosen.writes += 1;
-        } else if test.who != ANONYMOUS && !logins.contains(&test.who) {
-            chosen.no_login_tests += 1;
-            chosen.no_login.insert(test.who);
-        } else {
+        } else if !test.signed_in() {
             chosen.tests.push(test);
+        } else {
+            match logins.state(&test.who, &test.host, now) {
+                State::Ready => {
+                    test.source = logins.source(&test.who);
+                    chosen.tests.push(test);
+                }
+                State::Expired => {
+                    chosen.expired_tests += 1;
+                    chosen.expired.insert(test.who);
+                }
+                State::Missing => {
+                    chosen.no_login_tests += 1;
+                    chosen.no_login.insert(test.who);
+                }
+            }
         }
     }
     Ok(chosen)
@@ -113,12 +122,26 @@ impl Chosen {
     /// What the run does not test, so that nobody takes it for safe.
     pub fn left_out(&self) -> String {
         let mut out = String::new();
-        if self.no_login_tests > 0 {
-            let who: Vec<&str> = self.no_login.iter().map(String::as_str).collect();
+        let names = |who: &BTreeSet<String>| {
+            clean(
+                &who.iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+        };
+        if self.expired_tests > 0 {
             out.push_str(&format!(
-                "  {} need a login. Give it with --credentials, for: {}\n",
+                "  {} need a login that has ended. Make a new capture, for: {}\n",
+                self.expired_tests,
+                names(&self.expired)
+            ));
+        }
+        if self.no_login_tests > 0 {
+            out.push_str(&format!(
+                "  {} need a login that is not in a capture for that host. Give it with --credentials, for: {}\n",
                 self.no_login_tests,
-                clean(&who.join(", "))
+                names(&self.no_login)
             ));
         }
         if self.writes > 0 {

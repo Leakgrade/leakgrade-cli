@@ -8,7 +8,8 @@ use crate::scope::Request;
 
 const LAB_RATE: u32 = 10;
 
-/// `now` names the directory of the run when the user does not.
+/// `now`, in seconds since 1970, also names the directory of the run when the
+/// user does not.
 pub fn parse(args: &[String], now: u64) -> Result<Run, String> {
     let mut words: Vec<&String> = Vec::new();
     let mut run = Run {
@@ -22,10 +23,12 @@ pub fn parse(args: &[String], now: u64) -> Result<Run, String> {
         headers: Vec::new(),
         user_agent: None,
         credentials: None,
+        no_logins: false,
         proxy: None,
         proxy_ca: None,
         out: PathBuf::from(format!("leakgrade-run-{now}")),
         dry_run: false,
+        now,
     };
     let (mut given_rate, mut denied, mut exclusions_read) = (None, Vec::new(), false);
     let mut it = args.iter();
@@ -38,6 +41,7 @@ pub fn parse(args: &[String], now: u64) -> Result<Run, String> {
             "--header" => run.headers.push(value()?.clone()),
             "--user-agent" => run.user_agent = Some(value()?.clone()),
             "--credentials" => run.credentials = Some(value()?.into()),
+            "--no-logins" => run.no_logins = true,
             "--proxy" => {
                 run.proxy = Some(
                     value()?

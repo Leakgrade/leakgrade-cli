@@ -24,7 +24,8 @@ pub fn results(tests: &[Test], evidence: &[u8]) -> Result<String, String> {
         .flatten()
         .filter_map(|e| Some((e["_planItemId"].as_str()?, &e["response"])))
         .collect();
-    let (mut check, mut refused, mut other, mut unsent) = (vec![], vec![], vec![], vec![]);
+    let (mut check, mut refused, mut ended) = (vec![], vec![], vec![]);
+    let (mut other, mut unsent) = (vec![], vec![]);
     for test in tests {
         let Some(answer) = answers.get(test.id.as_str()) else {
             unsent.push(test.line());
@@ -34,6 +35,7 @@ pub fn results(tests: &[Test], evidence: &[u8]) -> Result<String, String> {
         let line = format!("{status}  {}", test.line());
         match status {
             200..=299 => check.push(line),
+            401 if test.signed_in() => ended.push(line),
             401 | 403 | 404 => refused.push(line),
             _ => other.push(line),
         }
@@ -49,6 +51,10 @@ pub fn results(tests: &[Test], evidence: &[u8]) -> Result<String, String> {
             check,
         ),
         ("Refused by the app:", refused),
+        (
+            "Not tested: the app did not accept the login. It may have ended, so make a new capture:",
+            ended,
+        ),
         ("Another answer:", other),
         (
             "No answer: blocked by the scope or failed. The reason is above or in audit.jsonl:",
