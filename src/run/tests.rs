@@ -39,10 +39,12 @@ impl Dir {
             headers: Vec::new(),
             user_agent: None,
             credentials: None,
+            no_logins: false,
             proxy: None,
             proxy_ca: None,
             out: self.0.join("out"),
             dry_run: false,
+            now: 1_000,
         }
     }
 
@@ -127,7 +129,7 @@ fn a_run_sends_the_reads_and_says_what_it_left_out() {
         "200  GET app.example.com/orders/{id} with 42, without a login",
         "403  GET app.example.com/orders/{id} with 42, as alice",
         "No answer",
-        "1 need a login. Give it with --credentials, for: bob",
+        "for: bob",
         "1 would change data",
         "1 have to be done by hand",
     ] {
@@ -142,6 +144,63 @@ fn a_run_sends_the_reads_and_says_what_it_left_out() {
     assert_eq!((mode("out"), mode("out/scope.json")), (0o700, 0o600));
     // A second run does not write over the first.
     assert!(go(&run, &engine(), &current()).is_err());
+}
+
+#[test]
+fn the_logins_of_the_captures_are_used() {
+    let dir = Dir::new("logins", plan());
+    let login = |who: &str, expires_at: Value| {
+        json!({
+            "identity": who, "hosts": ["app.example.com"], "headers": ["Cookie"],
+            "captures": [dir.0.join("capture")], "expires_at": expires_at,
+        })
+    };
+    let list = json!({ "logins": [login("alice", Value::Null), login("bob", json!(999))] });
+    std::fs::write(dir.0.join("capture.logins"), list.to_string()).unwrap();
+
+    let mut run = dir.run();
+    run.dry_run = true;
+    let text = go(&run, &engine(), &current()).unwrap();
+    assert!(text.contains("3 tests to send:"), "{text}");
+    assert!(text.contains("as alice (login from capture)"), "{text}");
+    assert!(text.contains("1 need a login that has ended. Make a new capture, for: bob"));
+
+    run.no_logins = true;
+    let text = go(&run, &engine(), &current()).unwrap();
+    assert!(text.contains("for: alice, bob"), "{text}");
+
+    run.dry_run = false;
+    go(&run, &engine(), &current()).unwrap();
+    assert!(!dir.sent().unwrap().contains("--logins-from"));
+
+    run.no_logins = false;
+    run.out = dir.0.join("out2");
+    go(&run, &engine(), &current()).unwrap();
+    let sent = std::fs::read_to_string(run.out.join("args")).unwrap();
+    let option = format!("--logins-from\n{}\n", dir.0.join("capture").display());
+    assert!(sent.contains(&option), "{sent}");
+}
+
+#[test]
+fn a_401_for_a_signed_in_test_is_not_a_refusal() {
+    let mut run = Dir::new("ended", json!([])).run();
+    run.no_logins = true;
+    let plan = json!({ "items": [
+        item("T-1", "vertical", "alice", "GET"),
+        item("T-2", "cross-identity", "anonymous", "GET"),
+    ]});
+    let logins = Logins::default()
+        .with_captured(&json!({ "logins": [{
+            "identity": "alice", "hosts": ["app.example.com"], "captures": ["a.har"],
+        }]}))
+        .unwrap();
+    let tests = plan::choose(&plan, &logins, run.now).unwrap().tests;
+    let answer = |id: &str| json!({ "_planItemId": id, "response": { "status": 401 } });
+    let har = json!({ "log": { "entries": [answer("T-1"), answer("T-2")] } });
+    let text = report::results(&tests, har.to_string().as_bytes()).unwrap();
+    let (refused, ended) = text.split_once("Not tested:").unwrap();
+    assert!(refused.contains("without a login") && !refused.contains("alice"));
+    assert!(ended.contains("as alice"), "{text}");
 }
 
 #[test]

@@ -1,6 +1,10 @@
 #!/bin/sh
 # Stands in for the sender in tests. T-1 gets data, T-2 is refused by the app,
-# any other test gets no answer.
+# any other test gets no answer. The logins of a capture are in <capture>.logins.
+if [ "$1" = logins ]; then
+  if [ -f "$2.logins" ]; then cat "$2.logins"; else echo '{"logins": []}'; fi
+  exit
+fi
 printf '%s\n' "$@" >"$(dirname "$3")/args"
 while [ $# -gt 0 ]; do
   [ "$1" = --evidence ] && out=$2

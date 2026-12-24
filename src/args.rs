@@ -92,6 +92,7 @@ from your captures (HAR, Burp or Caido) to hosts in scope:
   --dry-run             Show the tests and send nothing
   --header <line>       Send \"Name: value\" with every request. Can be repeated
   --user-agent <value>  The User-Agent of every request
+  --no-logins           Do not use the logins that are in the captures
   --credentials <file>  Logins, as {\"<identity>\": {\"Cookie\": \"...\"}}
   --proxy <addr>        Your own proxy, such as Burp on 127.0.0.1:8080
   --proxy-ca <file>     The certificate of that proxy

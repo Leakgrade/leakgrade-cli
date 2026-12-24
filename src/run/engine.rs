@@ -59,6 +59,16 @@ impl Engine {
             .map_err(|_| "The engine's test plan could not be read. Nothing was sent.".into())
     }
 
+    /// Which logins the captures hold: names and hosts, without a value. Opens no
+    /// connection.
+    pub fn logins(&self, captures: &[PathBuf]) -> Result<Value, String> {
+        let mut command = self.command(SENDER);
+        command.arg("logins").args(captures);
+        let out = finished(SENDER, command.stderr(Stdio::inherit()).output())?;
+        serde_json::from_slice(&out.stdout)
+            .map_err(|_| "The engine's list of logins could not be read. Nothing was sent.".into())
+    }
+
     /// Sends the plan in the run's directory.
     pub fn replay(&self, run: &Run, targets: &[String]) -> Result<(), String> {
         let mut command = self.command(SENDER);
@@ -79,6 +89,11 @@ impl Engine {
         }
         if let Some(value) = &run.user_agent {
             command.args(["--user-agent", value]);
+        }
+        if !run.no_logins {
+            for capture in &run.captures {
+                command.arg("--logins-from").arg(capture);
+            }
         }
         if let Some(file) = &run.credentials {
             command.arg("--credentials").arg(file);
